@@ -443,7 +443,10 @@ interface FileOp {
  */
 export function scanCandidates(
   projected: readonly ProjectedSessionEntry[],
-  cfg: Pick<DecimateConfig, "keepRecentTurns" | "minChars" | "bulkyChars">,
+  cfg: Pick<
+    DecimateConfig,
+    "keepRecentTurns" | "recentRedundant" | "minChars" | "bulkyChars"
+  >,
   opts: {
     ahead?: boolean;
     /** Chars of system prompt + active tool definitions. */
@@ -551,7 +554,11 @@ export function scanCandidates(
   results.forEach((r, ri) => {
     const { entryId, msg, span: s } = flat[r.index];
     const age = lastSpan - s + (ahead ? 1 : 0);
-    if (age < cfg.keepRecentTurns) return;
+    // Inside the protected window only clearly redundant results qualify
+    // (one long turn can hold 100k tokens of superseded reads), and never
+    // the turn being sent.
+    const recent = age < cfg.keepRecentTurns;
+    if (recent && (!cfg.recentRedundant || age < 1)) return;
     const call =
       typeof msg.toolCallId === "string"
         ? calls.get(msg.toolCallId)
@@ -609,7 +616,9 @@ export function scanCandidates(
       }
     }
 
-    if (chars >= cfg.bulkyChars || images > 0) {
+    if (recent) {
+      if (reasons.length === 0) return;
+    } else if (chars >= cfg.bulkyChars || images > 0) {
       reasons.push("stale-bulky");
       prior = Math.max(prior, Math.min(0.8, 0.45 + 0.05 * age));
     }

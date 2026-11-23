@@ -40,8 +40,16 @@ export interface DecimateConfig {
   auto: boolean;
   /** Classifier scores and logs, heuristics decide. */
   shadow: boolean;
-  /** User-message spans at the end of the branch that are never touched. */
+  /**
+   * User-message spans at the end of the branch whose results are kept
+   * (but see `recentRedundant`).
+   */
   keepRecentTurns: number;
+  /**
+   * Still decimate clearly redundant results (superseded reads, retried
+   * failures) inside `keepRecentTurns`, except in the turn being sent.
+   */
+  recentRedundant: boolean;
   /** Skip plans that save fewer estimated tokens than this. */
   minGainTokens: number;
   /** Tool results below this size are never candidates. */
@@ -59,6 +67,7 @@ const DEFAULTS: DecimateConfig = {
   auto: false,
   shadow: true,
   keepRecentTurns: 2,
+  recentRedundant: true,
   minGainTokens: 8_000,
   minChars: 400,
   bulkyChars: 4_000,
@@ -108,6 +117,7 @@ export function loadConfig(): DecimateConfig {
     auto: pick(state, "auto", pick(raw, "auto", DEFAULTS.auto)),
     shadow: pick(state, "shadow", pick(raw, "shadow", DEFAULTS.shadow)),
     keepRecentTurns: pick(raw, "keepRecentTurns", DEFAULTS.keepRecentTurns),
+    recentRedundant: pick(raw, "recentRedundant", DEFAULTS.recentRedundant),
     minGainTokens: pick(raw, "minGainTokens", DEFAULTS.minGainTokens),
     minChars: pick(raw, "minChars", DEFAULTS.minChars),
     bulkyChars: pick(raw, "bulkyChars", DEFAULTS.bulkyChars),

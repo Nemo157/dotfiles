@@ -23,7 +23,10 @@ the more reasoning goes with it.
    `keepRecentTurns` user turns. The turn being sent counts as one of them,
    so the default 2 protects the last completed turn; plans made ahead of the
    send (precompute, resume, `/decimate apply`) count the upcoming turn too.
-   A session with a single completed turn has nothing eligible:
+   Inside that window, results flagged `superseded-read` or `failed-retry`
+   still qualify (`recentRedundant`, default on), since one long turn can
+   hold 100k tokens of them; only the turn being sent is untouched. Other
+   reasons need results outside the window:
    - `superseded-read` — file re-read later covering the same lines, or
      modified later (prior 0.85–0.95)
    - `failed-retry` — error result whose retry (same tool and `path`)
@@ -126,6 +129,7 @@ Set via `programs.pi.extensionSettings.decimate` in Nix.
   "auto": false,
   "shadow": true,
   "keepRecentTurns": 2,
+  "recentRedundant": true,
   "minGainTokens": 8000,
   "minChars": 400,
   "bulkyChars": 4000,
