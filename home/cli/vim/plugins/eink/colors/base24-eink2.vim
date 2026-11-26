@@ -59,3 +59,9 @@ hi AleErrorSign    cterm=none          ctermbg=18      ctermfg=1
 hi AleWarningSign  cterm=none          ctermbg=18      ctermfg=3
 
 hi link SpecialComment Comment
+
+" vim's defaults for these use the bright palette entries, which are
+" greyscale here; reuse the diff colours instead
+hi link Added DiffAdd
+hi link Changed DiffChange
+hi link Removed DiffDelete

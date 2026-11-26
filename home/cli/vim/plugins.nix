@@ -23,6 +23,13 @@
     src = ./plugins/ale-cargo-rubber;
   };
 
+  # small local tweaks to runtime files (after/ overrides etc.)
+  Nemo157-local = vimUtils.buildVimPlugin {
+    pname = "local";
+    version = "HEAD";
+    src = ./plugins/local;
+  };
+
   Nemo157-eink = vimUtils.buildVimPlugin {
     pname = "eink";
     version = "HEAD";

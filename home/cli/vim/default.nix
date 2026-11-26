@@ -44,6 +44,7 @@ in
 
       Nemo157-airline-themes
       Nemo157-eink
+      Nemo157-local
       Nemo157-ale-cargo-rubber
     ];
 
