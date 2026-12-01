@@ -4,19 +4,44 @@
 // or handled elsewhere (e.g. formatting flows through `jj fix`). Add more
 // subcommands here as concrete needs come up.
 //
-// No `path` param on these tools — cargo runs in `ctx.cwd`. If we later
-// need out-of-tree invocation, add `--manifest-path` support then.
+// Each tool takes an optional `path` (mapped to `--manifest-path`) for
+// out-of-tree invocation; otherwise cargo runs in `ctx.cwd`. It's named
+// `path` rather than `manifestPath` so the permission system's access-intent
+// extractor gates it (see the note on `StructuredCliToolDef`).
 
 import { Text } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import {
   buildDefaultSpec,
   type CliToolDetails,
   commandOk,
   type CliToolDef,
+  expandTilde,
   type StructuredCliToolDef,
 } from "./shared";
+
+const manifestPath = {
+  path: Type.Optional(
+    Type.String({
+      description:
+        "Crate/workspace directory or its Cargo.toml (--manifest-path). " +
+        "Defaults to the manifest found from the working directory.",
+    }),
+  ),
+};
+
+/**
+ * Map the `path` param to `--manifest-path`, accepting either the manifest
+ * itself or its directory. Decided by name rather than by stat-ing, since
+ * relative paths resolve against `ctx.cwd`, which isn't visible here.
+ */
+function manifestPathArgs(p: { path?: string }): string[] {
+  if (p.path === undefined) return [];
+  const path = expandTilde(p.path);
+  const manifest = path.endsWith(".toml") ? path : join(path, "Cargo.toml");
+  return ["--manifest-path", manifest];
+}
 
 const packageSelection = {
   package: Type.Optional(
@@ -34,6 +59,7 @@ const packageSelection = {
 // --- cargo clippy --------------------------------------------------------
 
 const clippyParams = Type.Object({
+  ...manifestPath,
   ...packageSelection,
 });
 
@@ -47,7 +73,7 @@ export const cargoClippyTool: StructuredCliToolDef<typeof clippyParams> = {
   timeoutMs: 120_000,
   parameters: clippyParams,
   buildArgs(p) {
-    const args: string[] = ["clippy", "--all-targets"];
+    const args: string[] = ["clippy", "--all-targets", ...manifestPathArgs(p)];
     if (p.workspace) args.push("--workspace");
     if (p.package !== undefined) args.push("-p", p.package);
     return args;
@@ -61,6 +87,7 @@ const dependencyPathParams = Type.Object({
     description:
       "Name of the dependency crate to locate (e.g. `serde`, `tokio`).",
   }),
+  ...manifestPath,
 });
 
 interface CargoMetadataPackage {
@@ -109,13 +136,18 @@ export const cargoDependencyPathTool: StructuredCliToolDef<
     "dependency graph.",
   timeoutMs: 60_000,
   parameters: dependencyPathParams,
-  buildArgs() {
-    return ["metadata", "--format-version=1"];
+  buildArgs(p) {
+    return ["metadata", "--format-version=1", ...manifestPathArgs(p)];
   },
   // Present the user's intent (which crate) rather than the raw invocation,
   // which is identical for every lookup.
   displayArgs(p) {
-    return ["metadata", "--format-version=1", `# ${p.package}`];
+    return [
+      "metadata",
+      "--format-version=1",
+      ...manifestPathArgs(p),
+      `# ${p.package}`,
+    ];
   },
   postProcess(raw) {
     const { package: name } = raw.params as Static<typeof dependencyPathParams>;
@@ -203,6 +235,7 @@ export const cargoDependencyPathTool: StructuredCliToolDef<
 // --- cargo nextest run ---------------------------------------------------
 
 const nextestParams = Type.Object({
+  ...manifestPath,
   ...packageSelection,
 });
 
@@ -215,7 +248,7 @@ export const cargoNextestTool: StructuredCliToolDef<typeof nextestParams> = {
   timeoutMs: 180_000,
   parameters: nextestParams,
   buildArgs(p) {
-    const args: string[] = ["nextest", "run"];
+    const args: string[] = ["nextest", "run", ...manifestPathArgs(p)];
     if (p.workspace) args.push("--workspace");
     if (p.package !== undefined) args.push("-p", p.package);
     return args;
