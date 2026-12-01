@@ -245,6 +245,19 @@ in
       repo or the same org: those backlinks are useful tracking, not spam.
       Also use plain `github.com` links in files committed to the repo (code
       comments, docs, config), as those never create backlinks.
+
+      ## Commit messages
+
+      Commit messages should be wrapped at 72 columns, not
+      one-sentence-per-line, with a 50 column (soft-limit) title (if
+      understandable within that limit).
+      Make sure you have seen the commit description when squashing in case
+      it needs updates.
+
+      ## Reviews
+
+      Don't run any checks when reviewing code, assume the code runs as
+      written, you're primarily reviewing for intent.
     '';
 
     # Lives in the wrapper next to `--exclude-tools bash`, so running the
