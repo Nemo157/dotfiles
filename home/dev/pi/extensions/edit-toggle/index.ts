@@ -80,8 +80,10 @@ type ToggleState = "ask" | "allow" | "deny";
 // Tools this toggle governs. Covers the built-in edit/write tools, the
 // filesystem-mutation tools registered by the `file-tools` extension, and
 // the repo-mutating jj tools from `cli-tools` (all recoverable via the jj
-// oplog), so flipping to "deny" locks down all file and repo changes. If
-// new mutating tools appear, add them here.
+// oplog), plus the cargo build/test tools (they run build scripts and
+// tests, i.e. arbitrary project code, and write to `target/`), so flipping
+// to "deny" locks down all file and repo changes. If new mutating tools
+// appear, add them here.
 const TARGET_TOOLS = new Set([
   "edit",
   "write",
@@ -104,6 +106,8 @@ const TARGET_TOOLS = new Set([
   "jj-bookmark-move",
   "jj-bookmark-track",
   "jj-git-fetch",
+  "cargo-clippy",
+  "cargo-test",
 ]);
 
 const NEXT_STATE: Record<ToggleState, ToggleState> = {
@@ -117,7 +121,8 @@ const NEXT_STATE: Record<ToggleState, ToggleState> = {
 const DENY_NOTE =
   "<system-reminder>Editing (edit, write, the mv/rm/cp/mkdir/" +
   "cut-lines/paste-lines/replace-block/regex-replace file tools, and the " +
-  "jj describe/commit/new/squash/restore/rebase tools) is disabled, so the user likely " +
+  "jj describe/commit/new/squash/restore/rebase tools, and " +
+  "cargo-clippy/cargo-test) is disabled, so the user likely " +
   "wants to plan or discuss rather than change files. Don't call these " +
   "tools; describe what you would do instead. The user knows editing is " +
   "off, so don't ask them to re-enable it — unless they clearly expect you " +
@@ -126,7 +131,9 @@ const DENY_NOTE =
 const ENABLE_NOTE =
   "<system-reminder>Editing (edit, write, the mv/rm/cp/mkdir/" +
   "cut-lines/paste-lines/replace-block/regex-replace file tools, and the " +
-  "jj describe/commit/new/squash/restore/rebase tools) is enabled again; use these tools as needed.</system-reminder>";
+  "jj describe/commit/new/squash/restore/rebase tools, and " +
+  "cargo-clippy/cargo-test) is enabled again; use these tools as " +
+  "needed.</system-reminder>";
 
 // customType for the injected note message (carries the announced state in
 // its `details`) and for the silent state-only entry.
