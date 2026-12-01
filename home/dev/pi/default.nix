@@ -254,6 +254,19 @@ in
       Make sure you have seen the commit description when squashing in case
       it needs updates.
 
+      ## Implementation details
+
+      Keep implementation details (especially of other modules) out of code
+      comments and commit descriptions. They couple the prose to the current
+      code, make refactoring harder, and add nothing for a reviewer who
+      reads the code anyway.
+
+      ## Rust
+
+      In struct and enum definitions, put a blank line between fields or
+      variants that span multiple lines (e.g. fields with docs or
+      attributes, struct-like enum variants).
+
       ## Reviews
 
       Don't run any checks when reviewing code, assume the code runs as
