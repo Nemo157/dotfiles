@@ -11,6 +11,9 @@
     settings = {
       experimental-features = "nix-command flakes";
       download-buffer-size = 524288000;
+      # default 30 days; aggressively GCed caches (cachix.org) drop NARs while
+      # their narinfos are still cached locally
+      narinfo-cache-positive-ttl = 86400;
     };
 
     gc = {
