@@ -96,9 +96,10 @@ export const cargoClippyTool: StructuredCliToolDef<typeof clippyParams> = {
 // --- cargo metadata (dependency source path) -----------------------------
 
 const dependencyPathParams = Type.Object({
-  package: Type.String({
+  packages: Type.Array(Type.String(), {
+    minItems: 1,
     description:
-      "Name of the dependency crate to locate (e.g. `serde`, `tokio`).",
+      "Names of the dependency crates to locate (e.g. `serde`, `tokio`).",
   }),
   ...manifestPath,
 });
@@ -109,8 +110,9 @@ interface CargoMetadataPackage {
   manifest_path?: unknown;
 }
 
-/** One resolved crate: its version and on-disk source directory. */
+/** One resolved crate: its name, version and on-disk source directory. */
 interface DependencyMatch {
+  name: string;
   version: string;
   dir: string;
 }
@@ -122,19 +124,21 @@ interface DependencyMatch {
  */
 export interface DependencyPathExtraDetails {
   dependencyPath: {
-    package: string;
     matches: DependencyMatch[];
+
+    /** Requested crates not present in the dependency graph. */
+    missing: string[];
   };
 }
 
 type DependencyPathDetails = CliToolDetails & DependencyPathExtraDetails;
 
 /**
- * Resolve a dependency crate's on-disk source directory via `cargo metadata`.
+ * Resolve dependency crates' on-disk source directories via `cargo metadata`.
  * Returns the directory containing each matching package's `Cargo.toml` (its
  * source lives alongside the manifest), one line per version present in the
  * dependency graph. Read-only: purely a lookup so the agent can then `read`
- * the dependency's source to understand its API.
+ * the dependencies' source to understand their API.
  */
 export const cargoDependencyPathTool: StructuredCliToolDef<
   typeof dependencyPathParams
@@ -144,26 +148,28 @@ export const cargoDependencyPathTool: StructuredCliToolDef<
   command: "cargo",
   partialLabel: "Resolving…",
   description:
-    "Locate a dependency crate's on-disk source directory (the one holding " +
-    "its Cargo.toml) so you can read its source, for every version in the " +
-    "dependency graph.",
+    "Locate dependency crates' on-disk source directories (the ones holding " +
+    "their Cargo.toml) so you can read their source, for every version in " +
+    "the dependency graph.",
   timeoutMs: 60_000,
   parameters: dependencyPathParams,
   buildArgs(p) {
     return ["metadata", "--format-version=1", ...manifestPathArgs(p)];
   },
-  // Present the user's intent (which crate) rather than the raw invocation,
+  // Present the user's intent (which crates) rather than the raw invocation,
   // which is identical for every lookup.
   displayArgs(p) {
     return [
       "metadata",
       "--format-version=1",
       ...manifestPathArgs(p),
-      `# ${p.package}`,
+      `# ${p.packages.join(" ")}`,
     ];
   },
   postProcess(raw) {
-    const { package: name } = raw.params as Static<typeof dependencyPathParams>;
+    const { packages: names } = raw.params as Static<
+      typeof dependencyPathParams
+    >;
     if (raw.exitCode !== 0) {
       return {
         content:
@@ -182,23 +188,32 @@ export const cargoDependencyPathTool: StructuredCliToolDef<
       };
     }
     const packages = Array.isArray(meta.packages) ? meta.packages : [];
-    const matches = packages.filter((p) => p.name === name);
-    if (matches.length === 0) {
-      return {
-        content: `No dependency named "${name}" found in the metadata graph.`,
-        isError: true,
-      };
+    const matches: DependencyMatch[] = [];
+    const missing: string[] = [];
+    for (const name of names) {
+      const found = packages.filter((p) => p.name === name);
+      if (found.length === 0) missing.push(name);
+      for (const p of found) {
+        matches.push({
+          name,
+          version: String(p.version),
+          dir: dirname(String(p.manifest_path)),
+        });
+      }
     }
-    const resolved: DependencyMatch[] = matches.map((p) => ({
-      version: String(p.version),
-      dir: dirname(String(p.manifest_path)),
-    }));
-    const content = resolved
-      .map((m) => `${name} ${m.version}\t${m.dir}`)
-      .join("\n");
+    const missingLines = missing.map(
+      (name) => `No dependency named "${name}" found in the metadata graph.`,
+    );
+    if (matches.length === 0) {
+      return { content: missingLines.join("\n"), isError: true };
+    }
+    const content = [
+      ...matches.map((m) => `${m.name} ${m.version}\t${m.dir}`),
+      ...missingLines,
+    ].join("\n");
     return {
       content,
-      details: { dependencyPath: { package: name, matches: resolved } },
+      details: { dependencyPath: { matches, missing } },
     };
   },
   renderResult(result, opts, theme, context) {
@@ -228,15 +243,21 @@ export const cargoDependencyPathTool: StructuredCliToolDef<
       );
     }
 
-    const summary = theme.fg(
+    let summary = theme.fg(
       "success",
       `${dep.matches.length} version${dep.matches.length === 1 ? "" : "s"}`,
     );
-    const outLines = dep.matches.map(
-      (m) =>
-        `${theme.fg("accent", `${dep.package} ${m.version}`)}  ` +
-        theme.fg("dim", m.dir),
-    );
+    if (dep.missing.length > 0) {
+      summary += theme.fg("warning", `, ${dep.missing.length} not found`);
+    }
+    const outLines = [
+      ...dep.matches.map(
+        (m) =>
+          `${theme.fg("accent", `${m.name} ${m.version}`)}  ` +
+          theme.fg("dim", m.dir),
+      ),
+      ...dep.missing.map((name) => theme.fg("warning", `${name}: not found`)),
+    ];
     return {
       summary,
       output: new Text(outLines.join("\n"), 0, 0),
