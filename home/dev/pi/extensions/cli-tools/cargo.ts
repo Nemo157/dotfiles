@@ -44,9 +44,10 @@ function manifestPathArgs(p: { path?: string }): string[] {
 }
 
 const packageSelection = {
-  package: Type.Optional(
-    Type.String({
-      description: "Restrict to a single workspace member (-p <package>).",
+  packages: Type.Optional(
+    Type.Array(Type.String(), {
+      description:
+        "Restrict to these workspace members (-p <package> for each).",
     }),
   ),
   workspace: Type.Optional(
@@ -55,6 +56,16 @@ const packageSelection = {
     }),
   ),
 };
+
+function packageSelectionArgs(p: {
+  packages?: string[];
+  workspace?: boolean;
+}): string[] {
+  const args: string[] = [];
+  if (p.workspace) args.push("--workspace");
+  for (const pkg of p.packages ?? []) args.push("-p", pkg);
+  return args;
+}
 
 // --- cargo clippy --------------------------------------------------------
 
@@ -73,10 +84,12 @@ export const cargoClippyTool: StructuredCliToolDef<typeof clippyParams> = {
   timeoutMs: 120_000,
   parameters: clippyParams,
   buildArgs(p) {
-    const args: string[] = ["clippy", "--all-targets", ...manifestPathArgs(p)];
-    if (p.workspace) args.push("--workspace");
-    if (p.package !== undefined) args.push("-p", p.package);
-    return args;
+    return [
+      "clippy",
+      "--all-targets",
+      ...manifestPathArgs(p),
+      ...packageSelectionArgs(p),
+    ];
   },
 };
 
@@ -248,10 +261,12 @@ export const cargoNextestTool: StructuredCliToolDef<typeof nextestParams> = {
   timeoutMs: 180_000,
   parameters: nextestParams,
   buildArgs(p) {
-    const args: string[] = ["nextest", "run", ...manifestPathArgs(p)];
-    if (p.workspace) args.push("--workspace");
-    if (p.package !== undefined) args.push("-p", p.package);
-    return args;
+    return [
+      "nextest",
+      "run",
+      ...manifestPathArgs(p),
+      ...packageSelectionArgs(p),
+    ];
   },
 };
 
