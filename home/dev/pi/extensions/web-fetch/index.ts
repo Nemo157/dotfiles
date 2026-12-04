@@ -44,7 +44,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { keyHint } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
-import { Type, type TSchema } from "typebox";
+import { Type, type Static, type TSchema } from "typebox";
 import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 
@@ -157,6 +157,22 @@ function normalizeOptional(value: unknown): string | undefined {
   return trimmed;
 }
 
+// Drop placeholder values from optional params before schema validation, so
+// e.g. `mode: "null"` is treated as omitted instead of failing the enum check.
+function stripPlaceholders(args: unknown): unknown {
+  if (typeof args !== "object" || args === null) return args;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args)) {
+    const placeholder =
+      value === null ||
+      value === undefined ||
+      (typeof value === "string" && normalizeOptional(value) === undefined);
+    if (key !== "url" && placeholder) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
 export default function webFetchExtension(pi: ExtensionAPI): void {
   const config = loadConfig();
   const cache = new Cache(config.cacheDir);
@@ -214,11 +230,15 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
     .filter(Boolean)
     .join(" ");
 
+  const parameters = Type.Object(properties);
+
   pi.registerTool({
     name: "web-fetch",
     label: "Web Fetch",
     description,
-    parameters: Type.Object(properties),
+    parameters,
+    prepareArguments: (args) =>
+      stripPlaceholders(args) as Static<typeof parameters>,
     async execute(_toolCallId, params, signal, onUpdate, _ctx) {
       const startedAt = Date.now();
       const emitProgress = (progress: WebFetchProgress) => {
