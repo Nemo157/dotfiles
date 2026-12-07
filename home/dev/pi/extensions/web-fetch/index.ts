@@ -29,7 +29,9 @@
 // Caching: every download, extraction, and prompt answer is written under the
 // cache root (see config.ts). Large or binary results are not inlined into the
 // tool result; instead the tool returns a short summary plus the cache file
-// path and instructs the agent to `read` it. The cache directory is granted
+// path and instructs the agent to `read` it. Codemode scripts instead get a
+// structured result (`outputSchema`) that always names the cache file and
+// carries the text itself up to a cap. The cache directory is granted
 // read access via the permission system's `piInfrastructureReadPaths` (wired
 // in ../../default.nix), so those follow-up reads don't trigger an approval
 // prompt.
@@ -135,11 +137,62 @@ function elapsedSuffix(startedAt: number): string {
   return ` (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`;
 }
 
-function textResult(text: string, details: WebFetchDetails) {
+// Cap on `text` in the structured result; larger content is only available
+// through `path`.
+const MAX_STRUCTURED_TEXT_BYTES = 1024 * 1024;
+
+const outputSchema = Type.Object({
+  url: Type.String({ description: "Final URL after redirects." }),
+  status: Type.Number({ description: "HTTP status." }),
+  contentType: Type.String(),
+  path: Type.String({
+    description:
+      "Cache file with the full content (extracted text, raw body, " +
+      "decompressed file or archive member, or the archive listing); " +
+      "pass it to read/rg/jq.",
+  }),
+  text: Type.Optional(
+    Type.String({
+      description:
+        "The content of `path` when textual and at most 1 MiB, even when " +
+        "too large to inline for the model.",
+    }),
+  ),
+  title: Type.Optional(Type.String()),
+  answer: Type.Optional(
+    Type.String({ description: "Answer to `prompt`, when it succeeded." }),
+  ),
+  archiveRoot: Type.Optional(
+    Type.String({ description: "Directory of the unpacked archive." }),
+  ),
+  note: Type.Optional(
+    Type.String({
+      description:
+        "Why `text` is missing (binary content, failed extraction) or " +
+        "why `prompt` was ignored or failed.",
+    }),
+  ),
+});
+
+type WebFetchStructured = Static<typeof outputSchema>;
+
+function textResult(
+  text: string,
+  details: WebFetchDetails,
+  structuredContent: WebFetchStructured,
+) {
   return {
     content: [{ type: "text" as const, text }],
     details,
+    structuredContent,
   };
+}
+
+/** `text` field for the structured result, omitted when over the cap. */
+function structuredText(text: string): { text?: string } {
+  return Buffer.byteLength(text, "utf8") <= MAX_STRUCTURED_TEXT_BYTES
+    ? { text }
+    : {};
 }
 
 // Failures throw. None of them has details worth keeping (a returned
@@ -237,6 +290,7 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
     label: "Web Fetch",
     description,
     parameters,
+    outputSchema,
     prepareArguments: (args) =>
       stripPlaceholders(args) as Static<typeof parameters>,
     async execute(_toolCallId, params, signal, onUpdate, _ctx) {
@@ -368,6 +422,25 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
       const fetchedLine =
         `Fetched ${meta.finalUrl} (HTTP ${meta.status}, ${meta.contentType || "unknown type"}, ` +
         `${meta.rawBytes} bytes)`;
+      const finalUrl = meta.finalUrl;
+      // Result with the structured fields every outcome shares; reads
+      // `details` at call time so later updates (title, content type) land.
+      const finish = (
+        text: string,
+        path: string,
+        extra: Partial<WebFetchStructured> = {},
+      ) =>
+        textResult(text, details, {
+          url: finalUrl,
+          status: details.status,
+          contentType: details.contentType,
+          path,
+          ...(details.title ? { title: details.title } : {}),
+          ...extra,
+        });
+      const ignoredNote = question
+        ? { note: "prompt ignored: content not extractable" }
+        : {};
 
       // ── Produce the primary text payload ─────────────────────────────────
       let primaryText: string;
@@ -384,7 +457,10 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
           const summary =
             `${fetchedLine}. Binary/non-text content saved to:\n${rawPath}` +
             promptIgnoredNote;
-          return textResult(summary, details);
+          return finish(summary, rawPath, {
+            note: "binary content",
+            ...ignoredNote,
+          });
         }
         primaryText = rawBody.toString("utf8");
       } else {
@@ -459,7 +535,9 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
                 `${fetchedLine}. Unpacking the ${archiveExtension(kind)} archive failed ` +
                 `(${(err as Error).message}); raw file saved to:\n${rawPath}` +
                 promptIgnoredNote;
-              return textResult(summary, details);
+              return finish(summary, rawPath, {
+                note: `unpacking failed: ${(err as Error).message}`,
+              });
             }
             cache.writeMeta(key, meta);
           }
@@ -499,7 +577,15 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
                   ? "\n\n(prompt ignored: set 'member' to ask about one file)"
                   : "");
               details.inlined = true;
-              return textResult(text, details);
+              return finish(text, listingPath, {
+                ...structuredText(listing.lines.join("\n") + "\n"),
+                archiveRoot: root,
+                ...(question
+                  ? {
+                      note: "prompt ignored: set 'member' to ask about one file",
+                    }
+                  : {}),
+              });
             }
             try {
               const resolved = resolveMember(root, member);
@@ -560,7 +646,9 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
                   `${fetchedLine}. PDF text extraction failed (${(err as Error).message}); ` +
                   `file saved to:\n${contentPath}` +
                   promptIgnoredNote;
-                return textResult(summary, details);
+                return finish(summary, contentPath, {
+                  note: `PDF text extraction failed: ${(err as Error).message}`,
+                });
               }
             } else {
               extraction = extractHtml(
@@ -594,7 +682,10 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
             `${fetchedLine}${member ? `, member '${member}'` : ""}. Content is ` +
             `not text and cannot be extracted; file saved to:\n${contentPath}` +
             promptIgnoredNote;
-          return textResult(summary, details);
+          return finish(summary, contentPath, {
+            note: "binary content",
+            ...ignoredNote,
+          });
         }
       }
 
@@ -637,7 +728,10 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
           const text =
             `Answer for ${meta.finalUrl}:\n\n${result.answer}${note}\n\n` +
             `Full ${payloadKind} content cached at: ${extractPath ?? contentPath}`;
-          return textResult(text, details);
+          return finish(text, extractPath ?? contentPath, {
+            ...structuredText(primaryText),
+            answer: result.answer + note,
+          });
         } catch (err) {
           // Fall through to returning the content itself on model failure.
           details.promptError = (err as Error).message;
@@ -646,6 +740,9 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
       }
 
       // ── Inline vs. path decision ─────────────────────────────────────────
+      const promptFailure = details.promptError
+        ? { note: `prompt query failed: ${details.promptError}` }
+        : {};
       const bytes = Buffer.byteLength(primaryText, "utf8");
       const pathForContent = extractPath ?? contentPath;
       if (bytes > config.maxInlineBytes) {
@@ -656,7 +753,10 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
           `Read that file (use offset/limit for large files) to view the content.` +
           failNote;
         details.inlined = false;
-        return textResult(summary, details);
+        return finish(summary, pathForContent, {
+          ...structuredText(primaryText),
+          ...promptFailure,
+        });
       }
 
       details.inlined = true;
@@ -665,7 +765,10 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
         (member ? ` → ${member}` : "") +
         (details.title ? ` — ${details.title}` : "") +
         `\n[${payloadKind}, ${bytes} bytes; cached at ${basename(pathForContent)}]\n\n`;
-      return textResult(heading + primaryText + failNote, details);
+      return finish(heading + primaryText + failNote, pathForContent, {
+        ...structuredText(primaryText),
+        ...promptFailure,
+      });
     },
 
     // ── Custom TUI display ───────────────────────────────────────────────
