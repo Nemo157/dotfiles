@@ -96,6 +96,8 @@ interface WebFetchDetails {
   mode: "extract" | "raw";
   rawPath: string;
   rawBytes: number;
+  /** Download time (ms since epoch); earlier than the call when cached. */
+  fetchedAt: number;
   extractPath?: string;
   promptPath?: string;
   title?: string;
@@ -144,6 +146,11 @@ const MAX_STRUCTURED_TEXT_BYTES = 1024 * 1024;
 const outputSchema = Type.Object({
   url: Type.String({ description: "Final URL after redirects." }),
   status: Type.Number({ description: "HTTP status." }),
+  fetchedAt: Type.String({
+    description:
+      "When the content was downloaded (ISO 8601); older than the call when " +
+      "served from the cache.",
+  }),
   contentType: Type.String(),
   path: Type.String({
     description:
@@ -408,6 +415,7 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
         mode,
         rawPath,
         rawBytes: meta.rawBytes,
+        fetchedAt: meta.fetchedAt,
         title: meta.title,
         member,
         inlined: false,
@@ -433,6 +441,7 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
         textResult(text, details, {
           url: finalUrl,
           status: details.status,
+          fetchedAt: new Date(details.fetchedAt).toISOString(),
           contentType: details.contentType,
           path,
           ...(details.title ? { title: details.title } : {}),
@@ -883,6 +892,12 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
         lines.push(theme.fg("muted", `url:     ${d.finalUrl || d.url}`));
       }
       lines.push(theme.fg("dim", `mode:    ${d.mode}`));
+      // Sessions saved before the field existed lack it.
+      if (typeof d.fetchedAt === "number") {
+        lines.push(
+          theme.fg("dim", `fetched: ${new Date(d.fetchedAt).toISOString()}`),
+        );
+      }
       if (d.extractPath)
         lines.push(theme.fg("dim", `extract: ${d.extractPath}`));
       lines.push(theme.fg("dim", `raw:     ${d.rawPath}`));
