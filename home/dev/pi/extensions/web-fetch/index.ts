@@ -27,7 +27,9 @@
 // no default model.
 //
 // Caching: every download, extraction, and prompt answer is written under the
-// cache root (see config.ts). Large or binary results are not inlined into the
+// cache root (see config.ts). Downloads are reused until older than
+// `maxCacheAgeSeconds`, and results served from the cache state the download
+// date so the agent can judge staleness. Large or binary results are not inlined into the
 // tool result; instead the tool returns a short summary plus the cache file
 // path and instructs the agent to `read` it. Codemode scripts instead get a
 // structured result (`outputSchema`) that always names the cache file and
@@ -340,7 +342,10 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
       let fromCache = false;
       let rawBody: Buffer | undefined;
 
-      if (!refresh && meta && cache.has(key, meta.rawFile)) {
+      const fresh =
+        meta !== undefined &&
+        Date.now() - meta.fetchedAt <= config.maxCacheAgeSeconds * 1000;
+      if (!refresh && meta && fresh && cache.has(key, meta.rawFile)) {
         fromCache = true;
         rawBody = cache.readBytes(key, meta.rawFile);
       }
@@ -427,9 +432,14 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
       const promptIgnoredNote = question
         ? "\n\n(prompt ignored: content not extractable)"
         : "";
+      // Tells the model a cached copy may be stale, and how to avoid that.
+      const cachedNote = fromCache
+        ? `cached copy from ${new Date(meta.fetchedAt).toISOString()}; ` +
+          `set 'refresh' to re-download`
+        : "";
       const fetchedLine =
         `Fetched ${meta.finalUrl} (HTTP ${meta.status}, ${meta.contentType || "unknown type"}, ` +
-        `${meta.rawBytes} bytes)`;
+        `${meta.rawBytes} bytes${cachedNote ? `, ${cachedNote}` : ""})`;
       const finalUrl = meta.finalUrl;
       // Result with the structured fields every outcome shares; reads
       // `details` at call time so later updates (title, content type) land.
@@ -735,7 +745,8 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
             ? "\n\n(Note: the document was truncated before querying.)"
             : "";
           const text =
-            `Answer for ${meta.finalUrl}:\n\n${result.answer}${note}\n\n` +
+            `Answer for ${meta.finalUrl}${cachedNote ? ` (${cachedNote})` : ""}:` +
+            `\n\n${result.answer}${note}\n\n` +
             `Full ${payloadKind} content cached at: ${extractPath ?? contentPath}`;
           return finish(text, extractPath ?? contentPath, {
             ...structuredText(primaryText),
@@ -756,7 +767,8 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
       const pathForContent = extractPath ?? contentPath;
       if (bytes > config.maxInlineBytes) {
         const summary =
-          `Fetched ${meta.finalUrl} (HTTP ${meta.status}, ${meta.contentType || "unknown type"}).\n` +
+          `Fetched ${meta.finalUrl} (HTTP ${meta.status}, ${meta.contentType || "unknown type"}` +
+          `${cachedNote ? `, ${cachedNote}` : ""}).\n` +
           `${payloadKind === "extract" ? "Extracted" : "Raw"} text is ${bytes} bytes ` +
           `(> ${config.maxInlineBytes} inline limit), saved to:\n${pathForContent}\n\n` +
           `Read that file (use offset/limit for large files) to view the content.` +
@@ -773,7 +785,8 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
         `${meta.finalUrl} (HTTP ${meta.status})` +
         (member ? ` → ${member}` : "") +
         (details.title ? ` — ${details.title}` : "") +
-        `\n[${payloadKind}, ${bytes} bytes; cached at ${basename(pathForContent)}]\n\n`;
+        `\n[${payloadKind}, ${bytes} bytes; cached at ${basename(pathForContent)}` +
+        `${cachedNote ? `; ${cachedNote}` : ""}]\n\n`;
       return finish(heading + primaryText + failNote, pathForContent, {
         ...structuredText(primaryText),
         ...promptFailure,

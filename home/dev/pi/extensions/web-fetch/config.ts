@@ -31,6 +31,8 @@ export interface WebFetchConfig {
   /** Results whose text payload exceeds this many bytes are returned as a
    *  cache path instead of inline content. */
   maxInlineBytes: number;
+  /** Cached downloads older than this many seconds are fetched again. */
+  maxCacheAgeSeconds: number;
   /** HTTP fetch timeout in milliseconds. */
   timeoutMs: number;
   /** User-Agent header sent with every fetch. */
@@ -51,6 +53,7 @@ export interface WebFetchConfig {
 }
 
 const DEFAULT_MAX_INLINE_BYTES = 32 * 1024;
+const DEFAULT_MAX_CACHE_AGE_SECONDS = 24 * 60 * 60;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_USER_AGENT =
   "pi-web-fetch/1.0 (+https://github.com/earendil-works/pi)";
@@ -90,6 +93,10 @@ export function loadConfig(): WebFetchConfig {
     model: str(raw.model),
     cacheDir: str(raw.cacheDir) ?? defaultCacheDir(),
     maxInlineBytes: num(raw.maxInlineBytes, DEFAULT_MAX_INLINE_BYTES),
+    maxCacheAgeSeconds: num(
+      raw.maxCacheAgeSeconds,
+      DEFAULT_MAX_CACHE_AGE_SECONDS,
+    ),
     timeoutMs: num(raw.timeoutMs, DEFAULT_TIMEOUT_MS),
     userAgent: str(raw.userAgent) ?? DEFAULT_USER_AGENT,
     maxPromptChars: num(raw.maxPromptChars, DEFAULT_MAX_PROMPT_CHARS),
