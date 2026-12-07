@@ -54,6 +54,15 @@ const jqParams = Type.Object({
         "Slurp all inputs into a single array first (-s); useful for JSONL.",
     }),
   ),
+  schema: Type.Optional(
+    Type.Boolean({
+      description:
+        "Summarise the structure of the result instead of returning it: " +
+        "values become their type names, array elements are merged into " +
+        "one shape (object variants deep-merged, other element types " +
+        "listed). Applied after `filter`.",
+    }),
+  ),
   args: Type.Optional(
     // An object with `additionalProperties` rather than `Type.Record`: the
     // latter emits `patternProperties`, which codemode renders as
@@ -118,6 +127,23 @@ function parseJqOutput(stdout: string, raw: boolean): JsonValue {
   }
 }
 
+/**
+ * jq definition reducing a value to its shape: scalars become their type
+ * name, objects keep their keys, and arrays become the distinct shapes of
+ * their elements with all object elements deep-merged into one (so optional
+ * keys show up once instead of as separate variants).
+ */
+const SCHEMA_DEF = `def schema:
+  if type == "object" then with_entries(.value |= schema)
+  elif type == "array" then
+    map(schema)
+    | (map(select(type == "object"))
+       | if length > 0 then reduce .[1:][] as $x (.[0]; . * $x)
+         else null end) as $o
+    | [($o | select(. != null)), (.[] | select(type != "object"))]
+    | unique
+  else type end;`;
+
 function buildJqArgs(p: Static<typeof jqParams>): string[] {
   const args: string[] = [];
   if (p.raw) args.push("-r");
@@ -131,7 +157,8 @@ function buildJqArgs(p: Static<typeof jqParams>): string[] {
   // program as the first positional argument and the rest as input files.
   // Without it a filter like `-c` would silently be parsed as an option.
   args.push("--");
-  args.push(p.filter ?? ".");
+  const filter = p.filter ?? ".";
+  args.push(p.schema ? `${SCHEMA_DEF}\n(${filter}\n) | schema` : filter);
   if (p.path !== undefined) args.push(expandTilde(p.path));
   return args;
 }
@@ -145,8 +172,10 @@ export const jqTool: StructuredCliToolDef<typeof jqParams> = {
     "JSON text (`input`), applies the jq `filter` expression, and returns the " +
     "result. Read-only: jq never modifies files. Reach for it on lockfiles " +
     "(flake.lock, Cargo.lock, package-lock.json), JSONL, and structured data " +
-    "too large to read whole. Omit `filter` to pretty-print. Use `raw` to " +
-    "get unquoted strings, `slurp` for JSONL inputs, `args` to bind $variables.",
+    "too large to read whole. Omit `filter` to pretty-print. Use `schema` " +
+    "to see the structure of an unfamiliar document before querying it, " +
+    "`raw` to get unquoted strings, `slurp` for JSONL inputs, `args` to " +
+    "bind $variables.",
   parameters: jqParams,
   outputSchema: jqOutput,
   structured(raw) {
