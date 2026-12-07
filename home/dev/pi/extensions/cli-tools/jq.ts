@@ -58,9 +58,10 @@ const jqParams = Type.Object({
     Type.Boolean({
       description:
         "Summarise the structure of the result instead of returning it: " +
-        "values become their type names, array elements are merged into " +
-        "one shape (object variants deep-merged, other element types " +
-        "listed). Applied after `filter`.",
+        "values become type names (unions like `number|string`), array " +
+        "elements merge into one shape, `key?` marks keys missing or null " +
+        "in some samples, and map-like objects collapse to a single " +
+        "`<key>` entry. Applied after `filter`.",
     }),
   ),
   args: Type.Optional(
@@ -128,20 +129,84 @@ function parseJqOutput(stdout: string, raw: boolean): JsonValue {
 }
 
 /**
- * jq definition reducing a value to its shape: scalars become their type
- * name, objects keep their keys, and arrays become the distinct shapes of
- * their elements with all object elements deep-merged into one (so optional
- * keys show up once instead of as separate variants).
+ * jq definition reducing a value to its shape:
+ *
+ * - Scalars become their type name; conflicting types merge into a union
+ *   such as `"number|string"` (also `"object|string"` etc., dropping the
+ *   structure, when a scalar meets an object or array).
+ * - Arrays become a single merged element shape, plus `"null"` when some
+ *   elements are null.
+ * - Objects keep their keys; when merging, a key that is missing or null in
+ *   some samples gets a `?` suffix and the non-null shape.
+ * - Map-like objects (data as keys) collapse to a single `<key>` entry: at
+ *   least two keys whose non-null values share one kind, and either many
+ *   keys, a key that isn't identifier-like, or at least three identical
+ *   object/array values. `<key>?` means map values may be null.
+ *
+ * `_m(null)` normalises a fresh shape; `_m($b)` merges two shapes.
  */
-const SCHEMA_DEF = `def schema:
-  if type == "object" then with_entries(.value |= schema)
-  elif type == "array" then
-    map(schema)
-    | (map(select(type == "object"))
-       | if length > 0 then reduce .[1:][] as $x (.[0]; . * $x)
-         else null end) as $o
-    | [($o | select(. != null)), (.[] | select(type != "object"))]
-    | unique
+const SCHEMA_DEF = `def _m($b):
+  def kind:
+    if type == "object" then "object"
+    elif type == "array" then "array"
+    else . end;
+  def keyed:
+    to_entries
+    | map({
+        k: (.key | rtrimstr("?")),
+        o: (.key | endswith("?")),
+        n: (.key == "<key>?"),
+        s: .value
+      });
+  def fold: reduce .[1:][] as $x (.[0]; _m($x));
+  def elems:
+    map(select(. != "null")) as $xs
+    | (if $xs == [] then [] else [$xs | fold] end)
+      + (if any(.[]; . == "null") then ["null"] else [] end);
+  def mapify:
+    keyed as $e
+    | [$e[].s | select(. != "null")] as $vs
+    | ($vs | map(kind) | unique) as $kinds
+    | if any($e[]; .k == "<key>")
+        or ($e | length) >= 2 and ($kinds | length) == 1
+        and (($e | length) >= 8
+          or any($e[]; .k | test("^[A-Za-z_][A-Za-z0-9_]*$") | not)
+          or (($kinds[0] | IN("object", "array"))
+            and ($e | length) >= 3
+            and ($vs | unique | length) == 1))
+      then {("<key>" + (if any($e[]; .n or .s == "null") then "?" else "" end)):
+        ($vs | fold)}
+      else . end;
+  def entry($x; $y):
+    if $x == null then $y + {o: true}
+    elif $y == null then $x + {o: true}
+    elif $x.s == "null" and $y.s != "null" then $y + {o: true, n: true}
+    elif $y.s == "null" and $x.s != "null" then $x + {o: true, n: true}
+    else {s: ($x.s | _m($y.s)), o: ($x.o or $y.o), n: ($x.n or $y.n)} end;
+  def objmerge:
+    keyed as $ea
+    | ($b | keyed) as $eb
+    | ([$ea[].k] + ([$eb[].k] - [$ea[].k])) as $ks
+    | reduce $ks[] as $k ({};
+        entry(
+          ($ea | map(select(.k == $k)))[0];
+          ($eb | map(select(.k == $k)))[0]
+        ) as $r
+        | (if $k == "<key>" then $r.n else $r.o end) as $opt
+        | . + {($k + (if $opt then "?" else "" end)): $r.s})
+    | mapify;
+  if $b == null then
+    if type == "object" then mapify
+    elif type == "array" then elems
+    else . end
+  elif type == "object" and ($b | type) == "object" then objmerge
+  elif type == "array" and ($b | type) == "array" then . + $b | elems
+  elif . == $b then .
+  else [(kind, ($b | kind)) | split("|")[]] | unique | join("|")
+  end;
+def schema:
+  if type == "object" then with_entries(.value |= schema) | _m(null)
+  elif type == "array" then map(schema) | _m(null)
   else type end;`;
 
 function buildJqArgs(p: Static<typeof jqParams>): string[] {
