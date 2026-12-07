@@ -150,7 +150,9 @@ export const cargoDependencyPathTool: StructuredCliToolDef<
   description:
     "Locate dependency crates' on-disk source directories (the ones holding " +
     "their Cargo.toml) so you can read their source, for every version in " +
-    "the dependency graph.",
+    "the dependency graph. Downloads missing crates, so for a crate you " +
+    "are about to use, add it to Cargo.toml first and locate it here " +
+    "rather than browsing its source on GitHub or docs.rs.",
   timeoutMs: 60_000,
   parameters: dependencyPathParams,
   buildArgs(p) {

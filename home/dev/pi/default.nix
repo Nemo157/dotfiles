@@ -261,6 +261,14 @@ in
       code, make refactoring harder, and add nothing for a reviewer who
       reads the code anyway.
 
+      ## Dependency sources
+
+      When you need to explore the source of a library you are about to use,
+      add it as a dependency first (Cargo.toml, flake input, ...) so it gets
+      fetched locally, then read/rg the local copy (e.g. via
+      `cargo-dependency-path` or `nix-flake-info`). Don't piece it together
+      from raw.githubusercontent.com or GitHub file views with web-fetch.
+
       ## Rust
 
       In struct and enum definitions, put a blank line between fields or

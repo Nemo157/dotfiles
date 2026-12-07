@@ -270,14 +270,22 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
       Type.String({
         description:
           "Question to answer from the fetched content; a small model " +
-          "answers and the tool returns that answer instead.",
+          "answers and the tool returns that answer instead. The model " +
+          "only sees the content text and has no tools, so don't use it to " +
+          "pull fields out of structured data (JSON, CSV, …): omit 'prompt' " +
+          "and extract them exactly in codemode (JSON.parse the result's " +
+          "`text`) or with jq on the returned path.",
       }),
     );
   }
 
   const description = [
     "Fetch a web page and return its content.",
-    promptEnabled ? "Set 'prompt' to ask a question about the page." : "",
+    promptEnabled
+      ? "Set 'prompt' to ask a small tool-less model a question about " +
+        "prose; for structured data (JSON, …) extract fields in codemode " +
+        "or with jq instead."
+      : "",
     "Large or binary results come back as a cache file path to read.",
     "'extract' supports HTML, PDF, and plain-text formats (JSON, XML, CSV, " +
       "Markdown, etc.).",
@@ -288,6 +296,9 @@ export default function webFetchExtension(pi: ExtensionAPI): void {
     "Do not fetch other binary formats (images, office documents, …) " +
       "unless you only need the file itself via 'raw'; if you need their " +
       "contents, ask the user how to extract them instead.",
+    "To study the source of a library the project is about to depend on, " +
+      "add the dependency first and read the locally fetched copy instead " +
+      "of fetching files one by one from GitHub.",
   ]
     .filter(Boolean)
     .join(" ");
