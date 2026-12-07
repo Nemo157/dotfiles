@@ -209,7 +209,7 @@ def schema:
   elif type == "array" then map(schema) | _m(null)
   else type end;`;
 
-function buildJqArgs(p: Static<typeof jqParams>): string[] {
+function buildJqArgs(p: Static<typeof jqParams>, display = false): string[] {
   const args: string[] = [];
   if (p.raw) args.push("-r");
   if (p.compact) args.push("-c");
@@ -223,7 +223,11 @@ function buildJqArgs(p: Static<typeof jqParams>): string[] {
   // Without it a filter like `-c` would silently be parsed as an option.
   args.push("--");
   const filter = p.filter ?? ".";
-  args.push(p.schema ? `${SCHEMA_DEF}\n(${filter}\n) | schema` : filter);
+  if (!p.schema) args.push(filter);
+  // The header line shows `schema` as if it were a builtin rather than
+  // repeating its whole definition on every call.
+  else if (display) args.push(`(${filter}) | schema`);
+  else args.push(`${SCHEMA_DEF}\n(${filter}\n) | schema`);
   if (p.path !== undefined) args.push(expandTilde(p.path));
   return args;
 }
@@ -247,7 +251,8 @@ export const jqTool: StructuredCliToolDef<typeof jqParams> = {
     const p = raw.params as Static<typeof jqParams>;
     return parseJqOutput(raw.stdout, p.raw === true);
   },
-  buildArgs: buildJqArgs,
+  buildArgs: (p) => buildJqArgs(p),
+  displayArgs: (p) => buildJqArgs(p, true),
   stdin(p) {
     // jq would concatenate stdin inputs with file inputs; when both arrive
     // prefer the explicit file and drop the inline text.
